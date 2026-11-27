@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<apti:objectList xmlns:apti="http://midpoint.evolveum.com/xml/ns/public/common/api-types-3"
+                 xmlns:c="http://midpoint.evolveum.com/xml/ns/public/common/common-3"
+                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                 count="1">
+    <apti:object xsi:type="c:UserType" oid="00000000-0000-0000-0000-000000000123">
+        <c:name>jdoe</c:name>
+        <c:givenName>John</c:givenName>
+        <c:familyName>Doe</c:familyName>
+    </apti:object>
+</apti:objectList>
