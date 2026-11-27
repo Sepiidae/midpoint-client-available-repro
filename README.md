@@ -167,6 +167,25 @@ every build.
 `LiveMidpointTest` (`@Tag("live")`) is optional and runs against a real server
 only when `-Dmp.url` is set.
 
+#### GitHub Actions results
+
+[Run 46045587797](https://github.com/Sepiidae/midpoint-client-available-repro/actions/runs/46045587797)
+on commit `390990a` (Java 21, Temurin). The repro jobs run the stock client.
+The proof-of-fix jobs run the same tests with `fix/JaxbXmlProvider.patch`
+applied. The run is marked "failure" overall because the repro jobs fail, which
+is intended.
+
+| Client | Repro (stock client) | Proof of fix (patched) |
+|---|---|---|
+| 4.8 | failed: bug reproduced | passed |
+| 4.8.15 (latest 4.8.x) | failed: bug reproduced | passed |
+| 4.11.1 (latest release) | failed: bug reproduced | passed |
+| 4.8.16-SNAPSHOT | failed: bug reproduced | passed |
+| 4.12.0-SNAPSHOT | failed: bug reproduced | passed |
+
+Each job's summary lists every test and its result. The surefire reports are
+attached to the run as `surefire-<mode>-<client>` artifacts.
+
 ### Live server (optional)
 
 The searches are read-only. Use a server reached over the network, not
