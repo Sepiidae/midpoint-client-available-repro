@@ -1,8 +1,16 @@
 # midPoint client: `JaxbXmlProvider` drops valid responses when `available()` is 0
 
+[![repro](https://github.com/Sepiidae/midpoint-client-available-repro/actions/workflows/repro.yml/badge.svg)](https://github.com/Sepiidae/midpoint-client-available-repro/actions/workflows/repro.yml)
+
 A small Maven project that reproduces a bug in the midPoint Java REST client
-(`com.evolveum.midpoint.client:midpoint-client-impl-rest-jaxb`). No midPoint
-server is needed for the main tests.
+(`com.evolveum.midpoint.client:midpoint-client-impl-rest-jaxb`). It needs no
+midPoint server.
+
+**The build is red on purpose.** The tests assert correct client behavior, so
+each failing CI job is the bug reproducing with that client version. It
+reproduces on every version tested, including the latest release (**4.11.1**)
+and the current development snapshots (**4.12.0-SNAPSHOT**,
+**4.8.16-SNAPSHOT**). Each job's summary lists which tests failed and why.
 
 ## The bug
 
@@ -17,52 +25,72 @@ if (inputStream == null || inputStream.available() == 0) {
 `InputStream.available()` only estimates how many bytes can be read **without
 blocking**. It doesn't say whether the body is empty. On a network stream it's
 often 0 just because the first bytes haven't arrived yet. When that happens the
-provider throws away a complete, valid `200 OK` response.
+provider throws away a complete, valid `200 OK` response, and
+`Response.readEntity()` returns `null`.
 
-For searches, `RestJaxbSearchService.getSearchResultList()` then dereferences
-the `null`:
+What the caller sees depends on the operation:
 
-```
-java.lang.NullPointerException: Cannot invoke "com.evolveum.midpoint.xml.ns._public.common.api_types_3.ObjectListType.getObject()" because "resultList" is null
-    at com.evolveum.midpoint.client.impl.restjaxb.RestJaxbSearchService.getSearchResultList(RestJaxbSearchService.java:108)
-    at com.evolveum.midpoint.client.impl.restjaxb.RestJaxbSearchService.get(RestJaxbSearchService.java:86)
-```
+- `Service.self()` returns `null`.
+- On client 4.8, searches throw:
+
+  ```
+  java.lang.NullPointerException: Cannot invoke "com.evolveum.midpoint.xml.ns._public.common.api_types_3.ObjectListType.getObject()" because "resultList" is null
+      at com.evolveum.midpoint.client.impl.restjaxb.RestJaxbSearchService.getSearchResultList(RestJaxbSearchService.java:108)
+      at com.evolveum.midpoint.client.impl.restjaxb.RestJaxbSearchService.get(RestJaxbSearchService.java:86)
+  ```
 
 Against a real server the failures are intermittent because they depend on
 network timing. They also happen on a single thread, so this isn't a
 concurrency bug.
 
+### Why searches stopped failing in later 4.8.x, but the bug is still there
+
+By 4.8.13 (versions between 4.8 and 4.8.13 weren't checked),
+`RestJaxbSearchService.getSearchResultList()` calls
+`Response.hasEntity()` before `readEntity()`. CXF implements `hasEntity()` by
+reading one byte and pushing it back into a `PushbackInputStream`, so by the
+time `JaxbXmlProvider` runs, `available()` is at least 1. That hides the bug
+**for searches only**. `JaxbXmlProvider` is unchanged, and other callers still
+pass it the raw stream. In 4.11.1 these call `readEntity()` with no
+`hasEntity()` first:
+
+- `RestJaxbService.self()`, `scriptingUtil()`
+- `RestJaxbFocusPolicyService.get()`
+- `RestJaxbFocusCredentialService.apost()`
+- `RestJaxbExecuteScriptRpcService.apost()`
+- `RestJaxbPolicyGenerateService.apost()`
+- `RestJaxbShadowService.importShadow()`
+- `RestJaxbResourceService` test-connection response handling
+
+This repo uses `self()` to show it, because it needs no request body.
+
 ## Running it
 
 Requires Java 17+ and Maven. The client isn't on Maven Central, so the POM adds
-Evolveum's public Nexus repository.
+Evolveum's public Nexus repositories (releases and snapshots).
 
 ```bash
-mvn test                                        # client 4.8 (default)
-mvn test -Dmidpoint.client.version=4.11.0       # any other version
+mvn test                                            # client 4.11.1 (default)
+mvn test -Dmidpoint.client.version=4.8              # any release
+mvn test -Dmidpoint.client.version=4.12.0-SNAPSHOT  # development build
 ```
 
-`mvn test` is **expected to fail** on affected versions. The tests assert the
-correct behavior, so a failing test is the bug showing.
+`mvn test` **fails** while the bug is present.
 
 ## The tests
 
-| Test | What it does | 4.8 | 4.8.14 / 4.11.0 |
+| Test | What it does | 4.8 | 4.8.15, 4.11.1, snapshots |
 |---|---|---|---|
 | `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsNonZero` | Calls `readFrom()` with a valid `objectList` body in a `ByteArrayInputStream`. Control. | pass | pass |
-| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero` | Same bytes, but the stream's `available()` returns 0. `readFrom()` returns `null`. | **fail** | **fail** |
-| `SearchAgainstSlowServerTest.searchWithPlainClient` | Runs 10 searches through the public API against a local HTTP server that sends the headers, waits 200 ms, then sends a valid body. | **fail** (0/10 OK) | pass (10/10)* |
-| `SearchAgainstSlowServerTest.searchWithBufferingWorkaround` | Same, with the workaround below. | pass | pass |
+| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero` | Same bytes, but the stream's `available()` returns 0. `readFrom()` returns `null`. | **FAIL** | **FAIL** |
+| `SelfAgainstSlowServerTest.selfWithPlainClient` | Calls `Service.self()` 10 times against a local HTTP server that sends the headers, waits 200 ms, then sends a valid `user` body. | **FAIL** (0/10 OK) | **FAIL** (0/10 OK) |
+| `SelfAgainstSlowServerTest.selfWithBufferingWorkaround` | Same, with the workaround below. | pass | pass |
+| `SearchAgainstSlowServerTest.searchWithPlainClient` | Same server, 10 searches. | **FAIL** (0/10 OK) | pass (hidden by `hasEntity()`, see above) |
+| `SearchAgainstSlowServerTest.searchWithBufferingWorkaround` | Same, with the workaround. | pass | pass |
 | `LiveMidpointTest.*` | Optional, against a real server. Skipped unless `-Dmp.url` is set. | | |
 
-\* Clients 4.8.14 and 4.11.0 ship with CXF 4.2.x instead of 4.0.1. In this
-local setup CXF 4.2.x still hands the response to the client with
-`available() == 0`, but something between there and the provider masks it, so
-the end-to-end search succeeds. The `available()` check in `JaxbXmlProvider` is
-unchanged in those versions, as `parsesBodyWhenAvailableIsZero` shows, and has
-not been verified against a live server with them.
-
-Results above are from OpenJDK 25 on macOS.
+The local server is a stand-in for any real server whose response body arrives
+a little after its headers, through network latency, a proxy, or a slow query.
 
 ### Live server (optional)
 
@@ -79,7 +107,9 @@ mvn test -Dtest=LiveMidpointTest \
 
 `mp.path` and `mp.value` must match exactly one user. The live tests cover:
 
-- `serialSearchesPlainClient`: the bug, with no concurrency.
+- `serialSearchesPlainClient`: the bug, with no concurrency. With client 4.8
+  this fails against a real server. With 4.8.13 and later, searches are
+  protected by `hasEntity()`, as described above.
 - `serialSearchesBufferedClient`: the workaround.
 - `concurrentSearchesSharedBufferedClient` and
   `concurrentSearchesBufferedClientPerThread`: a separate issue (see below).
@@ -118,10 +148,11 @@ in.unread(first);
 // ...unmarshal from `in`
 ```
 
-It would also help if `RestJaxbSearchService.getSearchResultList()` threw a
-descriptive exception when `readEntity()` returns `null`, rather than an NPE,
-and if `getClientConfiguration()` were public, or the builder accepted CXF
-interceptors, so workarounds don't need the package trick.
+This fixes every caller at once, instead of adding `hasEntity()` to each one.
+It would also help if callers threw a descriptive exception when
+`readEntity()` returns `null` for a `200`, rather than returning `null` or
+hitting an NPE, and if `getClientConfiguration()` were public, or the builder
+accepted CXF interceptors, so workarounds don't need the package trick.
 
 ## Related issue: sharing one client across threads
 
@@ -132,11 +163,15 @@ Even with the workaround, 8 threads sharing one client saw occasional failures
 failed. Use one client per thread, or document that instances mustn't be
 shared.
 
-## Affected versions
+## Versions checked
 
-The `available()` check is present in the published jars for 4.8, 4.8.3,
-4.8.3.p1, 4.8.4, 4.8.5, 4.8.13, 4.8.14, 4.9.9, 4.10.1 and 4.11.0, and in the
-`support-4.8` and `master` source branches.
+- **Fail** (`self()` returns `null`): 4.8, 4.8.14, 4.8.15, 4.11.0, 4.11.1,
+  4.8.16-SNAPSHOT and 4.12.0-SNAPSHOT (both built 2026-11-27).
+- **`available()` check present** in the published jars for 4.8, 4.8.3,
+  4.8.3.p1, 4.8.4, 4.8.5, 4.8.13, 4.8.14, 4.9.9, 4.10.1 and 4.11.0, and in the
+  `support-4.8` and `master` source branches.
+
+CI runs 4.8, 4.8.15, 4.11.1 and both snapshots on every push and weekly.
 
 ## License
 

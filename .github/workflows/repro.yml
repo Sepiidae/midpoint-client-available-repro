@@ -1,65 +1,51 @@
 name: repro
 
-# The tests assert correct client behavior, so on affected midPoint client
-# versions some of them fail. That is the bug being reproduced. This workflow
-# runs each version, lists the results in the job summary, and fails only if
-# the results differ from what the README documents (for example, a fixed
-# client version, or a repro that stopped reproducing).
+# The tests assert correct client behavior. A failed job means the midPoint
+# client discarded a valid 200 OK response, i.e. the bug reproduced with that
+# client version. Each job's summary lists which tests failed and why.
 
 on:
   push:
   pull_request:
   workflow_dispatch:
   schedule:
-    - cron: "0 6 * * 1" # weekly, to notice new behavior from the Evolveum repo
+    - cron: "0 6 * * 1" # weekly, to pick up new releases and snapshots
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: client ${{ matrix.client }} / Java ${{ matrix.java }}
+    name: client ${{ matrix.client }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        java: ["17", "21"]
-        client: ["4.8", "4.8.14", "4.11.0"]
-        include:
-          - client: "4.8"
-            expected_failures: >-
-              repro.JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero,
-              repro.SearchAgainstSlowServerTest.searchWithPlainClient
-          - client: "4.8.14"
-            expected_failures: >-
-              repro.JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero
-          - client: "4.11.0"
-            expected_failures: >-
-              repro.JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero
+        client:
+          - "4.8"             # version where we first saw it
+          - "4.8.15"          # latest 4.8.x release
+          - "4.11.1"          # latest release
+          - "4.8.16-SNAPSHOT" # support-4.8 development build
+          - "4.12.0-SNAPSHOT" # master development build
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ matrix.java }}
+          java-version: "21"
           cache: maven
 
-      - name: Run tests (failures expected)
-        run: >-
-          mvn -B -ntp test
-          -Dmidpoint.client.version=${{ matrix.client }}
-          -Dmaven.test.failure.ignore=true
+      - name: mvn test (fails if the bug reproduces)
+        run: mvn -B -ntp test -Dmidpoint.client.version=${{ matrix.client }}
 
-      - name: Compare with documented results
-        run: >-
-          python3 .github/scripts/check_results.py
-          "client ${{ matrix.client }} / Java ${{ matrix.java }}"
-          "${{ matrix.expected_failures }}"
+      - name: Summarize results
+        if: always()
+        run: python3 .github/scripts/summarize_results.py "midPoint client ${{ matrix.client }}"
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-${{ matrix.client }}-java${{ matrix.java }}
+          name: surefire-${{ matrix.client }}
           path: target/surefire-reports/

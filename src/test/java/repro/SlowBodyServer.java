@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Minimal stand-in for the midPoint REST API on localhost.
  *
- * <p>Every request gets {@code 200 OK} with a valid {@code objectList} body.
+ * <p>Every request gets {@code 200 OK} with a valid body: a {@code user} for
+ * {@code GET .../self}, otherwise an {@code objectList} (search result).
  * The server sends the status line and headers, waits {@code bodyDelayMs},
  * then sends the body, chunked with no {@code Content-Length}. That is what a
  * real server does whenever the first bytes of the body arrive a little after
@@ -23,15 +24,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class SlowBodyServer implements AutoCloseable {
 
     private final HttpServer server;
-    private final byte[] body;
+    private final byte[] searchBody;
+    private final byte[] selfBody;
     private final long bodyDelayMs;
     final AtomicInteger requests = new AtomicInteger();
 
     SlowBodyServer(long bodyDelayMs) throws IOException {
         this.bodyDelayMs = bodyDelayMs;
-        try (InputStream in = SlowBodyServer.class.getResourceAsStream("/search-response.xml")) {
-            this.body = in.readAllBytes();
-        }
+        this.searchBody = resource("/search-response.xml");
+        this.selfBody = resource("/self-response.xml");
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", this::handle);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -52,7 +53,13 @@ final class SlowBodyServer implements AutoCloseable {
             OutputStream out = exchange.getResponseBody();
             out.flush();
             sleep(bodyDelayMs);
-            out.write(body);
+            out.write(exchange.getRequestURI().getPath().endsWith("/self") ? selfBody : searchBody);
+        }
+    }
+
+    private static byte[] resource(String name) throws IOException {
+        try (InputStream in = SlowBodyServer.class.getResourceAsStream(name)) {
+            return in.readAllBytes();
         }
     }
 

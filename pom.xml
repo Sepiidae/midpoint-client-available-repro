@@ -18,7 +18,7 @@
 
     <properties>
         <!-- Override to test other versions: mvn test -Dmidpoint.client.version=4.11.0 -->
-        <midpoint.client.version>4.8</midpoint.client.version>
+        <midpoint.client.version>4.11.1</midpoint.client.version>
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>5.11.4</junit.version>
@@ -29,6 +29,21 @@
         <repository>
             <id>evolveum</id>
             <url>https://nexus.evolveum.com/nexus/repository/public/</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+        <!-- Development builds, e.g. -Dmidpoint.client.version=4.12.0-SNAPSHOT -->
+        <repository>
+            <id>evolveum-snapshots</id>
+            <url>https://nexus.evolveum.com/nexus/repository/snapshots/</url>
+            <releases>
+                <enabled>false</enabled>
+            </releases>
+            <snapshots>
+                <enabled>true</enabled>
+                <updatePolicy>always</updatePolicy>
+            </snapshots>
         </repository>
     </repositories>
 

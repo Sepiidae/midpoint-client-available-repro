@@ -22,8 +22,13 @@ import org.junit.jupiter.api.Test;
  * and {@code RestJaxbSearchService.getSearchResultList()} throws
  * {@code NullPointerException: ... because "resultList" is null}.
  *
- * <p>Expected on affected versions: {@link #searchWithPlainClient} fails,
- * {@link #searchWithBufferingWorkaround} passes.
+ * <p>Expected: on client 4.8, {@link #searchWithPlainClient} fails. From
+ * 4.8.13 (or earlier) on it passes, because {@code RestJaxbSearchService} now calls
+ * {@code Response.hasEntity()} before {@code readEntity()}, and CXF implements
+ * {@code hasEntity()} by reading one byte and pushing it back, so
+ * {@code available()} is no longer 0. That hides the bug for searches only;
+ * {@link SelfAgainstSlowServerTest} shows it on the latest versions.
+ * {@link #searchWithBufferingWorkaround} always passes.
  */
 class SearchAgainstSlowServerTest {
 
