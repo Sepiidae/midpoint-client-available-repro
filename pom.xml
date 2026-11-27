@@ -99,4 +99,41 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+            Proof of fix for the upstream patch: mvn test -Pfixed-provider
+
+            Compiles src/fix/java, a copy of the client's JaxbXmlProvider with
+            fix/JaxbXmlProvider.patch applied. target/classes comes before the
+            client jar on the classpath, so the patched class replaces the
+            shipped one, and the repro tests run against it unchanged.
+        -->
+        <profile>
+            <id>fixed-provider</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <version>3.6.0</version>
+                        <executions>
+                            <execution>
+                                <id>add-fixed-provider</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>add-source</goal>
+                                </goals>
+                                <configuration>
+                                    <sources>
+                                        <source>src/fix/java</source>
+                                    </sources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

@@ -1,0 +1,36 @@
+diff --git a/midpoint-client-impl-rest-jaxb/src/main/java/com/evolveum/midpoint/client/impl/restjaxb/JaxbXmlProvider.java b/midpoint-client-impl-rest-jaxb/src/main/java/com/evolveum/midpoint/client/impl/restjaxb/JaxbXmlProvider.java
+index cc160b8..662a776 100644
+--- a/midpoint-client-impl-rest-jaxb/src/main/java/com/evolveum/midpoint/client/impl/restjaxb/JaxbXmlProvider.java
++++ b/midpoint-client-impl-rest-jaxb/src/main/java/com/evolveum/midpoint/client/impl/restjaxb/JaxbXmlProvider.java
+@@ -19,6 +19,7 @@ package com.evolveum.midpoint.client.impl.restjaxb;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.io.OutputStream;
++import java.io.PushbackInputStream;
+ import java.lang.annotation.Annotation;
+ import java.lang.reflect.Type;
+ 
+@@ -57,13 +58,21 @@ public class JaxbXmlProvider<T> extends AbstractJAXBProvider<T>{
+ 	public T readFrom(Class<T> clazz, Type arg1, Annotation[] arg2, MediaType arg3, MultivaluedMap<String, String> arg4,
+ 			InputStream inputStream) throws IOException, WebApplicationException {
+ 
+-		if (inputStream == null || inputStream.available() == 0) {
++		if (inputStream == null) {
+ 			return null;
+ 		}
++		// available() == 0 does not mean the body is empty: it only means no bytes can be
++		// read without blocking yet. Peek one byte to detect a genuinely empty body.
++		PushbackInputStream in = new PushbackInputStream(inputStream, 1);
++		int first = in.read();
++		if (first == -1) {
++			return null;
++		}
++		in.unread(first);
+ 			try {
+ 
+ 			Unmarshaller unmarshaller = jaxbContext.createUnmarshaller();
+-			Object object = unmarshaller.unmarshal(inputStream);
++			Object object = unmarshaller.unmarshal(in);
+ 			if (object instanceof JAXBElement) {
+ 				return (T) ((JAXBElement<?>) object).getValue();
+ 			}

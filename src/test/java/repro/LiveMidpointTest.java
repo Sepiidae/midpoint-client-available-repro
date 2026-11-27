@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
  * {@code mp.value} (value that matches exactly one user), {@code mp.calls}
  * (default 25), {@code mp.threads} (default 8).
  */
+@Tag("live")
 class LiveMidpointTest {
 
     private String url;

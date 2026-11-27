@@ -13,10 +13,11 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Calls {@code JaxbXmlProvider.readFrom()} directly with a complete, valid
+ * REPRO: calls {@code JaxbXmlProvider.readFrom()} directly with a complete, valid
  * {@code objectList} body.
  *
  * <p>The only difference between the two tests is what the stream's
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Test;
  * passes, {@link #parsesBodyWhenAvailableIsZero} fails because
  * {@code readFrom()} returns {@code null}.
  */
+@Tag("repro")
 class JaxbXmlProviderAvailableTest {
 
     @Test
@@ -53,7 +55,7 @@ class JaxbXmlProviderAvailableTest {
     // ---------------------------------------------------------------------
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static ObjectListType read(InputStream in) throws IOException {
+    static ObjectListType read(InputStream in) throws IOException {
         // Building a client doesn't contact the server; we only want its JAXBContext.
         RestJaxbService service = Clients.plain("http://127.0.0.1:9/ws/rest", "unused", "unused");
         JaxbXmlProvider provider = new JaxbXmlProvider(service.getJaxbContext());
@@ -66,7 +68,7 @@ class JaxbXmlProviderAvailableTest {
                 in);
     }
 
-    private static byte[] body() throws IOException {
+    static byte[] body() throws IOException {
         try (InputStream in = JaxbXmlProviderAvailableTest.class.getResourceAsStream("/search-response.xml")) {
             return in.readAllBytes();
         }

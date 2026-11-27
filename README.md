@@ -6,11 +6,15 @@ A small Maven project that reproduces a bug in the midPoint Java REST client
 (`com.evolveum.midpoint.client:midpoint-client-impl-rest-jaxb`). It needs no
 midPoint server.
 
-**The build is red on purpose.** The tests assert correct client behavior, so
-each failing CI job is the bug reproducing with that client version. It
-reproduces on every version tested, including the latest release (**4.11.1**)
-and the current development snapshots (**4.12.0-SNAPSHOT**,
-**4.8.16-SNAPSHOT**). Each job's summary lists which tests failed and why.
+CI runs two jobs for each client version:
+
+| Job | What runs | Result |
+|---|---|---|
+| **repro** | The stock client, repro tests only | **Red**: the bug reproduces on every version tested, including the latest release (**4.11.1**) and the current development snapshots (**4.12.0-SNAPSHOT**, **4.8.16-SNAPSHOT**). |
+| **proof of fix** | The client with [the one-method patch](fix/JaxbXmlProvider.patch) applied, every test | **Green**: the same repro tests pass unchanged, plus the proof-of-fix tests. |
+
+The tests assert correct client behavior, so a red repro job is the bug
+reproducing. Each job's summary lists every test and its result.
 
 ## The bug
 
@@ -64,33 +68,104 @@ pass it the raw stream. In 4.11.1 these call `readEntity()` with no
 
 This repo uses `self()` to show it, because it needs no request body.
 
+## The fix
+
+[`fix/JaxbXmlProvider.patch`](fix/JaxbXmlProvider.patch) changes only
+`JaxbXmlProvider.readFrom()`. It detects an empty body by reading one byte
+instead of calling `available()`:
+
+```diff
+-		if (inputStream == null || inputStream.available() == 0) {
++		if (inputStream == null) {
+ 			return null;
+ 		}
++		// available() == 0 does not mean the body is empty: it only means no bytes can be
++		// read without blocking yet. Peek one byte to detect a genuinely empty body.
++		PushbackInputStream in = new PushbackInputStream(inputStream, 1);
++		int first = in.read();
++		if (first == -1) {
++			return null;
++		}
++		in.unread(first);
+ 			try {
+ 
+ 			Unmarshaller unmarshaller = jaxbContext.createUnmarshaller();
+-			Object object = unmarshaller.unmarshal(inputStream);
++			Object object = unmarshaller.unmarshal(in);
+```
+
+The patch applies cleanly with `git apply` to `master` and `support-4.8` of
+[Evolveum/midpoint-client-java](https://github.com/Evolveum/midpoint-client-java).
+It fixes every caller at once, instead of adding `hasEntity()` to each one, and
+a genuinely empty body still returns `null`.
+
+[`src/fix/java/.../JaxbXmlProvider.java`](src/fix/java/com/evolveum/midpoint/client/impl/restjaxb/JaxbXmlProvider.java)
+is the upstream file with this patch applied. `mvn test -Pfixed-provider`
+compiles it ahead of the client jar, so the tests run against the patched
+client with no other change.
+
 ## Running it
 
 Requires Java 17+ and Maven. The client isn't on Maven Central, so the POM adds
 Evolveum's public Nexus repositories (releases and snapshots).
 
 ```bash
-mvn test                                            # client 4.11.1 (default)
+mvn test                                            # client 4.11.1 (default): FAILS, bug reproduced
+mvn test -Pfixed-provider                           # same client, patched: PASSES, proof of fix
+mvn test -Dgroups=repro                             # repro tests only
+mvn test -Dgroups=proof-of-fix                      # proof-of-fix tests only
 mvn test -Dmidpoint.client.version=4.8              # any release
 mvn test -Dmidpoint.client.version=4.12.0-SNAPSHOT  # development build
 ```
 
-`mvn test` **fails** while the bug is present.
-
 ## The tests
 
-| Test | What it does | 4.8 | 4.8.15, 4.11.1, snapshots |
-|---|---|---|---|
-| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsNonZero` | Calls `readFrom()` with a valid `objectList` body in a `ByteArrayInputStream`. Control. | pass | pass |
-| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero` | Same bytes, but the stream's `available()` returns 0. `readFrom()` returns `null`. | **FAIL** | **FAIL** |
-| `SelfAgainstSlowServerTest.selfWithPlainClient` | Calls `Service.self()` 10 times against a local HTTP server that sends the headers, waits 200 ms, then sends a valid `user` body. | **FAIL** (0/10 OK) | **FAIL** (0/10 OK) |
-| `SelfAgainstSlowServerTest.selfWithBufferingWorkaround` | Same, with the workaround below. | pass | pass |
-| `SearchAgainstSlowServerTest.searchWithPlainClient` | Same server, 10 searches. | **FAIL** (0/10 OK) | pass (hidden by `hasEntity()`, see above) |
-| `SearchAgainstSlowServerTest.searchWithBufferingWorkaround` | Same, with the workaround. | pass | pass |
-| `LiveMidpointTest.*` | Optional, against a real server. Skipped unless `-Dmp.url` is set. | | |
+The local test server sends the response headers, waits 200 ms, then sends a
+valid body. It stands in for any real server whose body arrives a little after
+its headers, through network latency, a proxy, or a slow query.
 
-The local server is a stand-in for any real server whose response body arrives
-a little after its headers, through network latency, a proxy, or a slow query.
+### Repro tests (`@Tag("repro")`)
+
+| Test | What it does | Stock 4.8 | Stock 4.8.15, 4.11.1, snapshots | Patched (`-Pfixed-provider`) |
+|---|---|---|---|---|
+| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsNonZero` | Calls `readFrom()` with a valid `objectList` body in a `ByteArrayInputStream`. Control. | pass | pass | pass |
+| `JaxbXmlProviderAvailableTest.parsesBodyWhenAvailableIsZero` | Same bytes, but the stream's `available()` returns 0. | **FAIL**: returns `null` | **FAIL**: returns `null` | pass |
+| `SelfAgainstSlowServerTest.selfWithPlainClient` | `Service.self()` 10 times against the test server. | **FAIL** (0/10 OK) | **FAIL** (0/10 OK) | pass (10/10) |
+| `SearchAgainstSlowServerTest.searchWithPlainClient` | 10 searches against the test server. | **FAIL** (0/10 OK) | pass (hidden by `hasEntity()`, see above) | pass (10/10) |
+
+### Proof-of-fix tests (`@Tag("proof-of-fix")`)
+
+**`ProofOfFixPatchedProviderTest`**: the upstream patch. Runs only with
+`-Pfixed-provider`, and is skipped otherwise. No workaround is involved.
+
+| Test | Shows |
+|---|---|
+| `providerParsesBodyWhenAvailableIsZero` | The patched `readFrom()` parses the body that the stock provider drops. |
+| `providerStillReturnsNullForEmptyBody` | A genuinely empty body still returns `null`, so behavior is unchanged for empty responses. |
+| `selfWithPlainClient` | `self()` succeeds 10/10 with a plain client. |
+| `searchWithPlainClient` | Search succeeds 10/10 with a plain client, including on 4.8. |
+
+**`ProofOfFixWorkaroundTest`**: the workaround we run in production
+(`BufferedResponseInterceptor`, see below), on the **stock** client. Runs in
+every build.
+
+| Test | Shows |
+|---|---|
+| `interceptorMakesProviderParseZeroAvailableStream` | After the interceptor runs, the stock provider parses a stream that reported `available() == 0`. |
+| `interceptorKeepsEmptyBodyEmpty` | A genuinely empty body still returns `null`. |
+| `selfWithWorkaround` | `self()` succeeds 10/10. |
+| `searchWithWorkaround` | Search succeeds 10/10. |
+
+### Results
+
+| Build | Client | Tests | Failures |
+|---|---|---|---|
+| `mvn test` | 4.11.1 (stock) | 12 (4 live skipped; `ProofOfFixPatchedProviderTest` not run) | **2** (the repro) |
+| `mvn test -Pfixed-provider` | 4.11.1 (patched) | 16 (4 live skipped) | 0 |
+| `mvn test -Pfixed-provider` | 4.8 (patched) | 16 (4 live skipped) | 0 |
+
+`LiveMidpointTest` (`@Tag("live")`) is optional and runs against a real server
+only when `-Dmp.url` is set.
 
 ### Live server (optional)
 
@@ -119,9 +194,9 @@ Kubernetes ingress, with client 4.8, 7 of 10 serial searches on one client
 failed, and 129 of 200 over a longer run. The same request sent with `curl`
 returned an identical, valid 200 response every time.
 
-## Workaround
+## Workaround (what we run in production)
 
-Read the body into memory before the provider sees it.
+Until the client is fixed upstream, read the body into memory before the provider sees it.
 `ByteArrayInputStream.available()` returns the real length, so the early
 `return null` is never hit. See
 [`BufferedResponseInterceptor`](src/main/java/repro/BufferedResponseInterceptor.java)
@@ -131,25 +206,9 @@ and [`Clients.buffered()`](src/main/java/repro/Clients.java).
 the interceptor needs a small helper in midPoint's package:
 [`RestJaxbClientAccess`](src/main/java/com/evolveum/midpoint/client/impl/restjaxb/RestJaxbClientAccess.java).
 
-## Suggested fix
+## Other suggestions
 
-Detect an empty body by reading, not by calling `available()`:
-
-```java
-if (inputStream == null) {
-    return null;
-}
-PushbackInputStream in = new PushbackInputStream(inputStream, 1);
-int first = in.read();
-if (first == -1) {
-    return null;
-}
-in.unread(first);
-// ...unmarshal from `in`
-```
-
-This fixes every caller at once, instead of adding `hasEntity()` to each one.
-It would also help if callers threw a descriptive exception when
+Beyond [the fix](#the-fix), it would help if callers threw a descriptive exception when
 `readEntity()` returns `null` for a `200`, rather than returning `null` or
 hitting an NPE, and if `getClientConfiguration()` were public, or the builder
 accepted CXF interceptors, so workarounds don't need the package trick.
@@ -171,8 +230,12 @@ shared.
   4.8.3.p1, 4.8.4, 4.8.5, 4.8.13, 4.8.14, 4.9.9, 4.10.1 and 4.11.0, and in the
   `support-4.8` and `master` source branches.
 
-CI runs 4.8, 4.8.15, 4.11.1 and both snapshots on every push and weekly.
+CI runs 4.8, 4.8.15, 4.11.1 and both snapshots, stock and patched, on every
+push and weekly.
 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+`src/fix/java/.../JaxbXmlProvider.java` and `fix/JaxbXmlProvider.patch` are
+derived from Evolveum's `midpoint-client-java`, also Apache License 2.0; the
+modification is noted in the file header.

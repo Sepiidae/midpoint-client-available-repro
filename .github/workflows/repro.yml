@@ -1,8 +1,15 @@
 name: repro
 
-# The tests assert correct client behavior. A failed job means the midPoint
-# client discarded a valid 200 OK response, i.e. the bug reproduced with that
-# client version. Each job's summary lists which tests failed and why.
+# Two jobs per midPoint client version:
+#
+#   repro         Stock client, repro tests only. RED = the bug reproduced:
+#                 the client discarded a valid 200 OK response.
+#   proof of fix  Client with fix/JaxbXmlProvider.patch applied
+#                 (mvn -Pfixed-provider). Runs every test, including the
+#                 unchanged repro tests and both proof-of-fix classes.
+#                 GREEN = the fix resolves the bug.
+#
+# Each job's summary lists every test and its result.
 
 on:
   push:
@@ -16,11 +23,12 @@ permissions:
 
 jobs:
   test:
-    name: client ${{ matrix.client }}
+    name: ${{ matrix.mode == 'repro' && 'repro' || 'proof of fix' }} / client ${{ matrix.client }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        mode: [repro, proof-of-fix]
         client:
           - "4.8"             # version where we first saw it
           - "4.8.15"          # latest 4.8.x release
@@ -36,16 +44,24 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: mvn test (fails if the bug reproduces)
-        run: mvn -B -ntp test -Dmidpoint.client.version=${{ matrix.client }}
+      - name: "repro: mvn test, stock client (fails if the bug reproduces)"
+        if: matrix.mode == 'repro'
+        run: mvn -B -ntp test -Dgroups=repro -Dmidpoint.client.version=${{ matrix.client }}
+
+      - name: "proof of fix: mvn test -Pfixed-provider (passes if the fix works)"
+        if: matrix.mode == 'proof-of-fix'
+        run: mvn -B -ntp test -Pfixed-provider -Dmidpoint.client.version=${{ matrix.client }}
 
       - name: Summarize results
         if: always()
-        run: python3 .github/scripts/summarize_results.py "midPoint client ${{ matrix.client }}"
+        run: >-
+          python3 .github/scripts/summarize_results.py
+          "${{ matrix.mode == 'repro' && 'Repro' || 'Proof of fix' }}: midPoint client ${{ matrix.client }}"
+          ${{ matrix.mode }}
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-${{ matrix.client }}
+          name: surefire-${{ matrix.mode }}-${{ matrix.client }}
           path: target/surefire-reports/

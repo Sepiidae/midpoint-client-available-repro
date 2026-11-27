@@ -1,6 +1,6 @@
 """Write the surefire results to the GitHub job summary.
 
-Usage: summarize_results.py <label>
+Usage: summarize_results.py <label> [repro|proof-of-fix]
 
 Informational only: always exits 0. The Maven step decides pass or fail.
 """
@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 def main() -> int:
     label = sys.argv[1]
+    mode = sys.argv[2] if len(sys.argv) > 2 else "repro"
     rows = []
     failed = 0
     for path in sorted(glob.glob("target/surefire-reports/TEST-*.xml")):
@@ -38,12 +39,21 @@ def main() -> int:
     if not rows:
         text = f"### {label}\n\nNo test reports found; the build failed before tests ran.\n"
     else:
-        verdict = (
-            f"**Bug reproduced: {failed} test(s) failed.** "
-            "Each failure is the client discarding a valid `200 OK` response."
-            if failed
-            else "All tests passed: the bug did not reproduce with this client version."
-        )
+        passed = sum(1 for r in rows if "| pass |" in r)
+        if mode == "proof-of-fix":
+            verdict = (
+                f"**The fix did NOT resolve every case: {failed} test(s) failed.**"
+                if failed
+                else f"**Proof of fix: all {passed} tests passed with the fix applied**, "
+                "including the repro tests that fail on the stock client."
+            )
+        else:
+            verdict = (
+                f"**Bug reproduced: {failed} test(s) failed.** "
+                "Each failure is the client discarding a valid `200 OK` response."
+                if failed
+                else "All tests passed: the bug did not reproduce with this client version."
+            )
         text = "\n".join([
             f"### {label}",
             "",
